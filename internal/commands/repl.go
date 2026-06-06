@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"os"
 	"strings"
@@ -44,9 +45,19 @@ func init() {
 			callback:    fetchPreviousLocationAreas,
 		},
 		"explore": {
-			name:        "explore",
+			name:        "explore <area name>",
 			description: "Explore all the pokemon in a location area",
 			callback:    exploreLocationArea,
+		},
+		"catch": {
+			name:        "catch <pokemon name>",
+			description: "Catch a pokemon",
+			callback:    catchPokemon,
+		},
+		"pokedex": {
+			name:        "pokedex",
+			description: "Display your Pokedex",
+			callback:    pokedex,
 		},
 	}
 }
@@ -171,7 +182,7 @@ func printLocationAreas(locationAreas []dtos.LocationArea) {
 }
 
 func exploreLocationArea(config *config.Config, args ...string) error {
-	if len(args) != 1 {
+	if len(args) == 0 {
 		fmt.Println("Usage: explore <location area name>")
 		return nil
 	}
@@ -191,7 +202,13 @@ func exploreLocationArea(config *config.Config, args ...string) error {
 		return err
 	}
 
-	defer resp.Body.Close()
+	defer func(Body io.ReadCloser) {
+		err := Body.Close()
+		if err != nil {
+			log.Println("Error closing response body in explore location area:", err)
+			return
+		}
+	}(resp.Body)
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -220,4 +237,101 @@ func decodeLocationAreaDetailsResponse(responseBytes []byte) (dtos.LocationAreaD
 	}
 
 	return responseBody, nil
+}
+
+func catchPokemon(config *config.Config, args ...string) error {
+	if len(args) == 0 {
+		fmt.Println("Usage: catch <pokemon name>")
+		return nil
+	}
+
+	pokemonName := args[0]
+	fmt.Printf("Throwing a Pokeball at %s...\n", pokemonName)
+
+	url := "https://pokeapi.co/api/v2/pokemon/" + pokemonName
+
+	storedValue, ok := config.Cache.Get(url)
+	if ok {
+		if responseBody, err := decodePokemonDataResponseBody(storedValue); err == nil {
+			if caught(responseBody.BaseExperience) {
+				config.Pokedex[pokemonName] = responseBody
+				fmt.Println(pokemonName + " was caught!")
+			} else {
+				fmt.Println(pokemonName + " escaped!")
+			}
+			return nil
+		}
+	}
+
+	resp, err := http.Get(url)
+	if err != nil {
+		log.Println("Error catching "+pokemonName, err)
+		return err
+	}
+
+	defer func(Body io.ReadCloser) {
+		err := Body.Close()
+		if err != nil {
+			log.Println("Error closing response body in catch pokemon:", err)
+			return
+		}
+	}(resp.Body)
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	responseBody, err := decodePokemonDataResponseBody(respBytes)
+	if err != nil {
+		if strings.Contains(strings.ToLower(string(respBytes)), "not found") {
+			fmt.Println("Could not find " + pokemonName)
+			return nil
+		}
+		return err
+	}
+
+	config.Cache.Add(url, respBytes)
+
+	if caught(responseBody.BaseExperience) {
+		config.Pokedex[pokemonName] = responseBody
+		fmt.Println(pokemonName + " was caught!")
+	} else {
+		fmt.Println(pokemonName + " escaped!")
+	}
+
+	return nil
+}
+
+func caught(baseExperience int) bool {
+	chance := 100.0 / float64(baseExperience)
+
+	// Clamp between 5% and 95%
+	if chance < 0.05 {
+		chance = 0.05
+	}
+	if chance > 0.95 {
+		chance = 0.95
+	}
+
+	return rand.Float64() < chance
+}
+
+func decodePokemonDataResponseBody(responseBytes []byte) (dtos.Pokemon, error) {
+	var responseBody dtos.Pokemon
+
+	if err := json.Unmarshal(responseBytes, &responseBody); err != nil {
+		return dtos.Pokemon{}, err
+	}
+
+	return responseBody, nil
+}
+
+func pokedex(config *config.Config, _ ...string) error {
+	fmt.Println("Your Pokedex:")
+	for name, pokemon := range config.Pokedex {
+		fmt.Printf("%s - %s\n", name, pokemon.Species.Name)
+	}
+
+	return nil
 }

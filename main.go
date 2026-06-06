@@ -8,6 +8,7 @@ import (
 
 	"github.com/mohamednaga7/pokedex/internal/commands"
 	"github.com/mohamednaga7/pokedex/internal/config"
+	"github.com/mohamednaga7/pokedex/internal/dtos"
 	"github.com/mohamednaga7/pokedex/internal/pokecache"
 )
 
@@ -17,7 +18,8 @@ func main() {
 	cache := pokecache.NewCache(30 * time.Minute)
 
 	appConfig := config.Config{
-		Cache: cache,
+		Cache:   cache,
+		Pokedex: make(map[string]dtos.Pokemon),
 	}
 
 	for {
