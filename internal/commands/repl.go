@@ -1,29 +1,22 @@
-package main
+package commands
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/mohamednaga7/pokedex/internal/config"
+	"github.com/mohamednaga7/pokedex/internal/dtos"
 )
-
-type Config struct {
-	Next     string
-	Previous string
-}
-
-type LocationAreaAPIResponse struct {
-	Count    int            `json:"count"`
-	Next     string         `json:"next"`
-	Previous string         `json:"previous"`
-	Results  []LocationArea `json:"results"`
-}
 
 type cliCommand struct {
 	name        string
 	description string
-	callback    func(config *Config) error
+	callback    func(config *config.Config) error
 }
 
 var availableCommands map[string]cliCommand
@@ -53,7 +46,7 @@ func init() {
 	}
 }
 
-func cleanInput(text string) []string {
+func CleanInput(text string) []string {
 	words := strings.Split(strings.TrimSpace(text), " ")
 	var result []string
 	for _, word := range words {
@@ -65,33 +58,27 @@ func cleanInput(text string) []string {
 	return result
 }
 
-func commandExit(config *Config) error {
+func commandExit(_ *config.Config) error {
 	fmt.Println("Closing the Pokedex... Goodbye!")
 	os.Exit(0)
 	return nil
 }
 
-func commandHelp(config *Config) error {
-	fmt.Println("Welcome to the Pokedex!\nUsage:\n")
+func commandHelp(_ *config.Config) error {
+	fmt.Println("Welcome to the Pokedex!\nUsage:")
 	for name, command := range availableCommands {
 		fmt.Printf("  %s - %s\n", name, command.description)
 	}
 	return nil
 }
 
-type LocationArea struct {
-	Name string `json:"name"`
-	Url  string `json:"url"`
-}
-
-func fetchNextLocationAreas(config *Config) error {
-	url := "https://pokeapi.co/api/v2/location-area"
-
+func fetchNextLocationAreas(config *config.Config) error {
+	url := "https://pokeapi.co/api/v2/location-area?offset=0&limit=20"
 	if config.Next != "" {
 		url = config.Next
 	}
 
-	resp, err := fetchLocationAreas(url)
+	resp, err := fetchLocationAreas(url, config)
 	if err != nil {
 		return err
 	}
@@ -104,13 +91,13 @@ func fetchNextLocationAreas(config *Config) error {
 	return nil
 }
 
-func fetchPreviousLocationAreas(config *Config) error {
-	url := "https://pokeapi.co/api/v2/location-area"
+func fetchPreviousLocationAreas(config *config.Config) error {
+	url := "https://pokeapi.co/api/v2/location-area?offset=0&limit=20"
 	if config.Previous != "" {
 		url = config.Previous
 	}
 
-	resp, err := fetchLocationAreas(url)
+	resp, err := fetchLocationAreas(url, config)
 	if err != nil {
 		return err
 	}
@@ -123,27 +110,54 @@ func fetchPreviousLocationAreas(config *Config) error {
 	return nil
 }
 
-func fetchLocationAreas(url string) (LocationAreaAPIResponse, error) {
+func fetchLocationAreas(url string, config *config.Config) (dtos.LocationAreaAPIResponse, error) {
 	fmt.Println("Fetching location areas from URL:", url)
-	resp, err := http.Get(url)
-	if err != nil {
-		return LocationAreaAPIResponse{}, err
+
+	storedValue, ok := config.Cache.Get(url)
+	if ok {
+		if responseBody, err := decodeLocationAreasResponse(storedValue); err == nil {
+			return responseBody, nil
+		}
 	}
 
-	defer resp.Body.Close()
+	resp, err := http.Get(url)
+	if err != nil {
+		return dtos.LocationAreaAPIResponse{}, err
+	}
 
-	decoder := json.NewDecoder(resp.Body)
+	defer func(Body io.ReadCloser) {
+		err := Body.Close()
+		if err != nil {
+			log.Println("Error closing response body:", err)
+		}
+	}(resp.Body)
 
-	var responseBody LocationAreaAPIResponse
+	responseBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return dtos.LocationAreaAPIResponse{}, err
+	}
 
-	if err = decoder.Decode(&responseBody); err != nil {
-		return LocationAreaAPIResponse{}, err
+	responseBody, err := decodeLocationAreasResponse(responseBytes)
+	if err != nil {
+		return dtos.LocationAreaAPIResponse{}, err
+	}
+
+	config.Cache.Add(url, responseBytes)
+
+	return responseBody, nil
+}
+
+func decodeLocationAreasResponse(responseBytes []byte) (dtos.LocationAreaAPIResponse, error) {
+	var responseBody dtos.LocationAreaAPIResponse
+
+	if err := json.Unmarshal(responseBytes, &responseBody); err != nil {
+		return dtos.LocationAreaAPIResponse{}, err
 	}
 
 	return responseBody, nil
 }
 
-func printLocationAreas(locationAreas []LocationArea) {
+func printLocationAreas(locationAreas []dtos.LocationArea) {
 	fmt.Printf("Found %d location areas\n", len(locationAreas))
 	for _, locationArea := range locationAreas {
 		fmt.Printf("  %s\n", locationArea.Name)

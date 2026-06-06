@@ -4,32 +4,30 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"time"
+
+	"github.com/mohamednaga7/pokedex/internal/commands"
+	"github.com/mohamednaga7/pokedex/internal/config"
+	"github.com/mohamednaga7/pokedex/internal/pokecache"
 )
 
 func main() {
 	scanner := bufio.NewScanner(os.Stdin)
 
-	config := Config{}
+	cache := pokecache.NewCache(30 * time.Minute)
+
+	appConfig := config.Config{
+		Cache: cache,
+	}
 
 	for {
 		fmt.Print("Pokedex > ")
 		scanner.Scan()
 		input := scanner.Text()
-		cleanedInput := cleanInput(input)
-		if len(cleanedInput) == 0 {
-			continue
-		}
+		cleanedInput := commands.CleanInput(input)
 
-		command, ok := availableCommands[cleanedInput[0]]
-		if !ok {
-			fmt.Println("Unknown command")
-			continue
-		}
-
-		err := command.callback(&config)
-		if err != nil {
-			fmt.Println(err)
-			continue
+		if len(cleanedInput) > 0 {
+			commands.ExecuteCommand(cleanedInput[0], &appConfig)
 		}
 	}
 }
