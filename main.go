@@ -26,8 +26,12 @@ func main() {
 		input := scanner.Text()
 		cleanedInput := commands.CleanInput(input)
 
+		if len(cleanedInput) == 0 {
+			continue
+		}
+
 		if len(cleanedInput) > 0 {
-			commands.ExecuteCommand(cleanedInput[0], &appConfig)
+			commands.ExecuteCommand(cleanedInput, &appConfig)
 		}
 	}
 }
